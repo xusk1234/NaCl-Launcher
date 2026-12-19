@@ -1,0 +1,207 @@
+import os
+import os.path
+import urllib.request
+import json
+import shutil
+import threading
+import logging
+import requests
+import downloader#ds网页端写的，用的requests
+class Download:
+    def _get_versions_dict(self):#获取版本字典
+        versions_dict={}
+        latest_version=self.json['latest']
+        for i in self.json['versions']:
+            versions_dict[i['id']]=[i['type'],i['url'],i['time'].split('T')[0],i['sha1']]
+        return latest_version,versions_dict
+    def _download_file(self,url,path,versionname,sha1):
+        dl=downloader.BatchDownloader([[url,path,sha1]])
+        if dl.start()!=[]:
+            shutil.rmtree(path+'//'+versionname)
+            raise ValueError(f'从{url}下载到{path}错误') 
+    def _download_assets_index(self,url,path,assets,sha1):
+        dl=downloader.BatchDownloader([[url,f'{path}//indexes//{assets}.json',sha1]])
+        if dl.start()!=[]:
+            os.remove(f'{path}//indexes//{assets}.json')
+            raise ValueError(f'从{url}下载版本资源索引错误')
+    def _download_files(self,l,max_workwers):
+        dl=downloader.BatchDownloader(l)
+        a=dl.start(max_workers=max_workwers)
+        if a!=[]:
+            raise ValueError(str(a))
+        """
+    def _search_libraries(self,p):
+        l=[]
+        def search(path):
+            if os.path.isdir(path):
+                for i in os.listdir(path):
+                    search(path+"//"+i)
+            else:
+                l.append(path.replace(p,''))
+        search(p)
+        return l
+        """
+    def _get_jars_list(self,json):
+        jars=[]
+        #l=self._search_libraries(self.mcfloder+"//libraries")
+        for i in json['libraries']:
+            #有系统版本就找windows版，没有就标记为all
+            try:
+                ostype=i["rules"][0]['os']['name']
+            except KeyError:
+                ostype='all'
+            if ostype=='all' or ostype=='windows':
+                try:
+                    jarpath=i['downloads']['classifiers']['natives-windows']['path']
+                    jarurl=i['downloads']['classifiers']['natives-windows']['url']
+                    jarsha1=i['downloads']['classifiers']['natives-windows']['sha1']
+                except Exception:
+                    jarpath=i['downloads']['artifact']['path']
+                    jarurl=i['downloads']['artifact']['url']
+                    jarsha1=i['downloads']['artifact']['sha1']
+                jarpath='//'.join(jarpath.split("/"))
+                if not os.path.exists(self.mcfloder+"//libraries//"+jarpath):
+                    jars.append([jarurl,self.mcfloder+'//libraries//'+jarpath,jarsha1])
+        return jars 
+    def _get_assets_list(self,version_json):
+        assetspath=f"{self.mcfloder}//assets"
+        assetsindexname=version_json['assetIndex']['id']
+        if not os.path.exists(f"{assetspath}//indexes//{assetsindexname}.json"):
+            assetsindexurl=version_json['assetIndex']['url']
+            assetsindexsha1=version_json['assetIndex']['sha1']
+            self._download_assets_index(assetsindexurl,assetspath,assetsindexname,assetsindexsha1)
+        with open(f"{self.mcfloder}//assets//indexes//{assetsindexname}.json", "r") as f:
+            assetsindex_json=json.load(f)
+        assets=[]
+        assets_objects=f"{assetspath}//objects"
+        for i in assetsindex_json['objects'].values():
+            object_path=f"{assets_objects}//{i['hash'][0:2]}//{i['hash']}"
+            if not os.path.exists(object_path):
+                assets.append([f"https://resources.download.minecraft.net/{i['hash'][0:2]}/{i['hash']}",object_path,None])
+        return assets
+    def _get_libraries_list(self,version_json):
+        jarlist=self._get_jars_list(version_json)
+        return jarlist
+    def __init__(self,mcfloder,max_threading=20,debug=True):
+        if debug:
+            logging.basicConfig(
+            level=logging.DEBUG,
+            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S"
+            )
+        else:
+            logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S"
+            )
+        #检查.minecraft文件夹是否有效
+        if not os.path.isdir(mcfloder):
+            raise ValueError('.minecraft文件夹无效')
+        self.mcfloder=mcfloder
+        self.max_threading=max_threading
+        if not os.path.exists(f'{self.mcfloder}//versions.json'):
+            self.update_versions_json()
+        with open(f'{self.mcfloder}//versions.json','r') as f:
+            self.json=json.load(f)
+        self.latest_version,self.version_dict=self._get_versions_dict()
+    def update_versions_json(self):#更新版本json并更新versions_dict
+        try:
+            urllib.request.urlretrieve("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",f'{self.mcfloder}//versions.json')
+        except Exception as e:
+            raise ValueError('从https://piston-meta.mojang.com/mc/game/version_manifest_v2.json下载版本json错误，错误代码：'+str(e))
+    def download_version(self,version,versionname=None,path=None,additionnal_files=True):#下载版本
+        if path==None:
+            path=self.mcfloder+'//versions'
+        else:
+            additionnal_files=False
+        if versionname==None:
+            versionname=version
+        if os.path.isdir(path+'//'+versionname):
+            raise ValueError('版本文件夹已存在')
+        jsonurl=self.version_dict.get(version,[None,False])[1]
+        jsonsha1=self.version_dict.get(version,{None,None,None,False})[3]
+        if not (jsonurl and jsonsha1):
+            raise ValueError('版本无效')
+        os.mkdir(path+'//'+versionname)
+        self._download_file(jsonurl,f'{path}//{versionname}//{versionname}.json',versionname,jsonsha1)
+        with open(f'{path}//{versionname}//{versionname}.json','r')  as f:
+            version_json=json.load(f)
+        version_json['id']=versionname
+        version_json['version']=version
+        if version_json.get('arguments',None)==None:
+            version_json['arguments']={}
+            version_json['arguments']['game']=version_json["minecraftArguments"]
+            del version_json["minecraftArguments"]
+            version_json['arguments']['jvm']='-Djava.library.path=${natives_directory} -Dminecraft.launcher.brand=${launcher_name} -Dminecraft.launcher.version=${launcher_version} -cp ${classpath}'
+        with open(f'{path}//{versionname}//{versionname}.json','w')  as f:
+            f.write(json.dumps(version_json))
+        jarurl=version_json['downloads']['client']['url']
+        jarsha1=version_json['downloads']['client']['sha1']
+        filelist=[[jarurl,f'{path}//{versionname}//{versionname}.jar',jarsha1]]
+        if additionnal_files:
+            filelist+=self._get_libraries_list(version_json)+self._get_assets_list(version_json)
+        self._download_files(filelist,self.max_threading)
+    def get_fabric_versions(self,minecraft_version):
+        response=requests.get(f"https://meta.fabricmc.net/v2/versions/loader/{minecraft_version}")
+        fabric_versions=response.json()
+        if fabric_versions==[]:
+            return None
+        else:
+            fabric_loader_info=[]
+            for i in fabric_versions:
+                if i['loader']['separator']=='.':
+                    version=i['loader']['version']
+                else:
+                    version=i['loader']['version'].split(i['loader']['separator'])[0]
+                fabric_loader_info.append([version,i['loader']['stable']])
+            return fabric_loader_info
+    def download_fabric_version(self,version,fabric_version,versionname=None,additionnal_files=True):
+        path=self.mcfloder+'//versions'
+        if versionname==None:
+            versionname=version+'-fabric'+fabric_version
+        if os.path.isdir(path+'//'+versionname):
+            raise ValueError('版本文件夹已存在')
+        jsonurl=self.version_dict.get(version,[None,False])[1]
+        jsonsha1=self.version_dict.get(version,{None,None,None,False})[3]
+        if not (jsonurl and jsonsha1):
+            raise ValueError('版本无效')
+        os.mkdir(path+'//'+versionname)
+        self._download_file(jsonurl,f'{path}//{versionname}//{versionname}.json',versionname,jsonsha1)
+        response=requests.get(f"https://meta.fabricmc.net/v2/versions/loader/{version}/{fabric_version}/profile/json")
+        addition_json=response.json()
+        if addition_json==[]:
+            shutil.rmtree(path+'//'+versionname)
+            raise ValueError(f"从https://meta.fabricmc.net/v2/versions/loader/{version}/{fabric_version}/profile/json获取fabricjson错误") 
+        with open(f'{path}//{versionname}//{versionname}.json','r')  as f:
+            version_json=json.load(f)
+        version_json['id']=versionname
+        version_json['version']=addition_json['inheritsFrom']
+        version_json['fabricType']=addition_json['type']
+        version_json['mainClass']=addition_json['mainClass']
+        if version_json.get('arguments',None)==None:
+            version_json['arguments']={}
+            version_json['arguments']['game']=version_json["minecraftArguments"]
+            del version_json["minecraftArguments"]
+            version_json['arguments']['jvm']='-Djava.library.path=${natives_directory} -Dminecraft.launcher.brand=${launcher_name} -Dminecraft.launcher.version=${launcher_version} -cp ${classpath}'
+        version_json['arguments']['game']+=addition_json['arguments']['game']
+        version_json['arguments']['jvm']+=addition_json['arguments']['jvm']
+        version_json['arguments']['jvm'][-1]=version_json['arguments']['jvm'][-1].replace(' ','')
+        for library in addition_json['libraries']:
+            name=library['name']
+            name_list=name.split(':')
+            name_list=name_list.pop(0).split('.')+name_list
+            name_list.append(name_list[-2]+'-'+name_list[-1]+'.jar')
+            url=library['url']
+            library_path='/'.join(name_list)
+            version_json['libraries'].append({'downloads':{"artifact":{'path':library_path,'sha1':library.get('sha1',None),'size':library.get('size',None),'url':url+library_path}},'name':name})
+        with open(f'{path}//{versionname}//{versionname}.json','w')  as f:
+            f.write(json.dumps(version_json))
+        os.mkdir(path+'//'+versionname+'//mods')
+        jarurl=version_json['downloads']['client']['url']
+        jarsha1=version_json['downloads']['client']['sha1']
+        filelist=[[jarurl,f'{path}//{versionname}//{versionname}.jar',jarsha1]]
+        if additionnal_files:
+            filelist+=self._get_libraries_list(version_json)+self._get_assets_list(version_json)
+        self._download_files(filelist,self.max_threading)
+        
