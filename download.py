@@ -82,19 +82,8 @@ class Download:
     def _get_libraries_list(self,version_json):
         jarlist=self._get_jars_list(version_json)
         return jarlist
-    def __init__(self,mcfloder,max_threading=20,debug=True):
-        if debug:
-            logging.basicConfig(
-            level=logging.DEBUG,
-            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S"
-            )
-        else:
-            logging.basicConfig(
-            level=logging.INFO,
-            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S"
-            )
+    def __init__(self,mcfloder,max_threading=20):
+        self.logger=logging.getLogger(__name__)
         #检查.minecraft文件夹是否有效
         if not os.path.isdir(mcfloder):
             raise ValueError('.minecraft文件夹无效')
@@ -159,7 +148,7 @@ class Download:
     def download_fabric_version(self,version,fabric_version,versionname=None,additionnal_files=True):
         path=self.mcfloder+'//versions'
         if versionname==None:
-            versionname=version+'-fabric'+fabric_version
+            versionname=version+'-fabric_'+fabric_version
         if os.path.isdir(path+'//'+versionname):
             raise ValueError('版本文件夹已存在')
         jsonurl=self.version_dict.get(version,[None,False])[1]
@@ -179,6 +168,74 @@ class Download:
         version_json['version']=addition_json['inheritsFrom']
         version_json['fabricType']=addition_json['type']
         version_json['mainClass']=addition_json['mainClass']
+        version_json['fabricVersion']=fabric_version
+        if version_json.get('arguments',None)==None:
+            version_json['arguments']={}
+            version_json['arguments']['game']=version_json["minecraftArguments"]
+            del version_json["minecraftArguments"]
+            version_json['arguments']['jvm']='-Djava.library.path=${natives_directory} -Dminecraft.launcher.brand=${launcher_name} -Dminecraft.launcher.version=${launcher_version} -cp ${classpath}'
+        version_json['arguments']['game']+=addition_json['arguments']['game']
+        version_json['arguments']['jvm']+=addition_json['arguments']['jvm']
+        version_json['arguments']['jvm'][-1]=version_json['arguments']['jvm'][-1].replace(' ','')
+        for library in addition_json['libraries']:
+            name=library['name']
+            name_list=name.split(':')
+            name_list=name_list.pop(0).split('.')+name_list
+            name_list.append(name_list[-2]+'-'+name_list[-1]+'.jar')
+            url=library['url']
+            library_path='/'.join(name_list)
+            version_json['libraries'].append({'downloads':{"artifact":{'path':library_path,'sha1':library.get('sha1',None),'size':library.get('size',None),'url':url+library_path}},'name':name})
+        with open(f'{path}//{versionname}//{versionname}.json','w')  as f:
+            f.write(json.dumps(version_json))
+        os.mkdir(path+'//'+versionname+'//mods')
+        jarurl=version_json['downloads']['client']['url']
+        jarsha1=version_json['downloads']['client']['sha1']
+        filelist=[[jarurl,f'{path}//{versionname}//{versionname}.jar',jarsha1]]
+        if additionnal_files:
+            filelist+=self._get_libraries_list(version_json)+self._get_assets_list(version_json)
+        self._download_files(filelist,self.max_threading)
+    def get_quilt_versions(self,minecraft_version):
+        response=requests.get(f"https://meta.quiltmc.org/v3/versions/loader/{minecraft_version}")
+        quilt_versions=response.json()
+        if quilt_versions==[]:
+            return quilt_versions
+        else:
+            quilt_loader_info=[]
+            for i in quilt_versions:
+                if i['loader']['separator']=='.':
+                    version=i['loader']['version']
+                else:
+                    version=i['loader']['version'].split(i['loader']['separator'])[0]
+                if 'beta' not in version:
+                    stable=True
+                else:
+                    stable=False
+                quilt_loader_info.append([version,stable])
+            return quilt_loader_info
+    def download_quilt_version(self,version,quilt_version,versionname=None,additionnal_files=True):
+        path=self.mcfloder+'//versions'
+        if versionname==None:
+            versionname=version+'-quilt_'+quilt_version
+        if os.path.isdir(path+'//'+versionname):
+            raise ValueError('版本文件夹已存在')
+        jsonurl=self.version_dict.get(version,[None,False])[1]
+        jsonsha1=self.version_dict.get(version,{None,None,None,False})[3]
+        if not (jsonurl and jsonsha1):
+            raise ValueError('版本无效')
+        os.mkdir(path+'//'+versionname)
+        self._download_file(jsonurl,f'{path}//{versionname}//{versionname}.json',versionname,jsonsha1)
+        response=requests.get(f"https://meta.quiltmc.org/v3/versions/loader/{version}/{quilt_version}/profile/json")
+        addition_json=response.json()
+        if addition_json==[]:
+            shutil.rmtree(path+'//'+versionname)
+            raise ValueError(f"从https://meta.quiltmc.org/v3/versions/loader/{version}/{quilt_version}/profile/json获取quiltjson错误") 
+        with open(f'{path}//{versionname}//{versionname}.json','r')  as f:
+            version_json=json.load(f)
+        version_json['id']=versionname
+        version_json['version']=addition_json['inheritsFrom']
+        version_json['quiltType']=addition_json['type']
+        version_json['mainClass']=addition_json['mainClass']
+        version_json['quiltVersion']=quilt_version
         if version_json.get('arguments',None)==None:
             version_json['arguments']={}
             version_json['arguments']['game']=version_json["minecraftArguments"]
