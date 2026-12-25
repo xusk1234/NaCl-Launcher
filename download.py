@@ -3,9 +3,9 @@ import os.path
 import urllib.request
 import json
 import shutil
-import threading
 import logging
 import requests
+import subprocess
 import downloader#ds网页端写的，用的requests
 class Download:
     def _get_versions_dict(self):#获取版本字典
@@ -14,19 +14,18 @@ class Download:
         for i in self.json['versions']:
             versions_dict[i['id']]=[i['type'],i['url'],i['time'].split('T')[0],i['sha1']]
         return latest_version,versions_dict
-    def _download_file(self,url,path,versionname,sha1):
+    def _download_file(self,url,path,sha1):
         dl=downloader.BatchDownloader([[url,path,sha1]])
         if dl.start()!=[]:
-            shutil.rmtree(path+'//'+versionname)
             raise ValueError(f'从{url}下载到{path}错误') 
     def _download_assets_index(self,url,path,assets,sha1):
         dl=downloader.BatchDownloader([[url,f'{path}//indexes//{assets}.json',sha1]])
         if dl.start()!=[]:
             os.remove(f'{path}//indexes//{assets}.json')
             raise ValueError(f'从{url}下载版本资源索引错误')
-    def _download_files(self,l,max_workwers):
+    def _download_files(self,l,max_workers):
         dl=downloader.BatchDownloader(l)
-        a=dl.start(max_workers=max_workwers)
+        a=dl.start(max_workers=max_workers)
         if a!=[]:
             raise ValueError(str(a))
         """
@@ -60,7 +59,7 @@ class Download:
                     jarurl=i['downloads']['artifact']['url']
                     jarsha1=i['downloads']['artifact']['sha1']
                 jarpath='//'.join(jarpath.split("/"))
-                if not os.path.exists(self.mcfloder+"//libraries//"+jarpath):
+                if (not os.path.exists(self.mcfloder+"//libraries//"+jarpath)) and (not jarurl==''):
                     jars.append([jarurl,self.mcfloder+'//libraries//'+jarpath,jarsha1])
         return jars 
     def _get_assets_list(self,version_json):
@@ -99,6 +98,7 @@ class Download:
             urllib.request.urlretrieve("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",f'{self.mcfloder}//versions.json')
         except Exception as e:
             raise ValueError('从https://piston-meta.mojang.com/mc/game/version_manifest_v2.json下载版本json错误，错误代码：'+str(e))
+    #原版
     def download_version(self,version,versionname=None,path=None,additionnal_files=True):#下载版本
         if path==None:
             path=self.mcfloder+'//versions'
@@ -113,7 +113,7 @@ class Download:
         if not (jsonurl and jsonsha1):
             raise ValueError('版本无效')
         os.mkdir(path+'//'+versionname)
-        self._download_file(jsonurl,f'{path}//{versionname}//{versionname}.json',versionname,jsonsha1)
+        self._download_file(jsonurl,f'{path}//{versionname}//{versionname}.json',jsonsha1)
         with open(f'{path}//{versionname}//{versionname}.json','r')  as f:
             version_json=json.load(f)
         version_json['id']=versionname
@@ -131,11 +131,12 @@ class Download:
         if additionnal_files:
             filelist+=self._get_libraries_list(version_json)+self._get_assets_list(version_json)
         self._download_files(filelist,self.max_threading)
+    #fabric
     def get_fabric_versions(self,minecraft_version):
         response=requests.get(f"https://meta.fabricmc.net/v2/versions/loader/{minecraft_version}")
         fabric_versions=response.json()
         if fabric_versions==[]:
-            return None
+            return fabric_versions
         else:
             fabric_loader_info=[]
             for i in fabric_versions:
@@ -156,11 +157,10 @@ class Download:
         if not (jsonurl and jsonsha1):
             raise ValueError('版本无效')
         os.mkdir(path+'//'+versionname)
-        self._download_file(jsonurl,f'{path}//{versionname}//{versionname}.json',versionname,jsonsha1)
+        self._download_file(jsonurl,f'{path}//{versionname}//{versionname}.json',jsonsha1)
         response=requests.get(f"https://meta.fabricmc.net/v2/versions/loader/{version}/{fabric_version}/profile/json")
         addition_json=response.json()
         if addition_json==[]:
-            shutil.rmtree(path+'//'+versionname)
             raise ValueError(f"从https://meta.fabricmc.net/v2/versions/loader/{version}/{fabric_version}/profile/json获取fabricjson错误") 
         with open(f'{path}//{versionname}//{versionname}.json','r')  as f:
             version_json=json.load(f)
@@ -194,6 +194,7 @@ class Download:
         if additionnal_files:
             filelist+=self._get_libraries_list(version_json)+self._get_assets_list(version_json)
         self._download_files(filelist,self.max_threading)
+    #quilt
     def get_quilt_versions(self,minecraft_version):
         response=requests.get(f"https://meta.quiltmc.org/v3/versions/loader/{minecraft_version}")
         quilt_versions=response.json()
@@ -223,11 +224,10 @@ class Download:
         if not (jsonurl and jsonsha1):
             raise ValueError('版本无效')
         os.mkdir(path+'//'+versionname)
-        self._download_file(jsonurl,f'{path}//{versionname}//{versionname}.json',versionname,jsonsha1)
+        self._download_file(jsonurl,f'{path}//{versionname}//{versionname}.json',jsonsha1)
         response=requests.get(f"https://meta.quiltmc.org/v3/versions/loader/{version}/{quilt_version}/profile/json")
         addition_json=response.json()
         if addition_json==[]:
-            shutil.rmtree(path+'//'+versionname)
             raise ValueError(f"从https://meta.quiltmc.org/v3/versions/loader/{version}/{quilt_version}/profile/json获取quiltjson错误") 
         with open(f'{path}//{versionname}//{versionname}.json','r')  as f:
             version_json=json.load(f)
@@ -258,6 +258,79 @@ class Download:
         jarurl=version_json['downloads']['client']['url']
         jarsha1=version_json['downloads']['client']['sha1']
         filelist=[[jarurl,f'{path}//{versionname}//{versionname}.jar',jarsha1]]
+        if additionnal_files:
+            filelist+=self._get_libraries_list(version_json)+self._get_assets_list(version_json)
+        self._download_files(filelist,self.max_threading)
+    #forge
+    def get_forge_versions(self,minecraft_version):
+        response=requests.get("https://mrnavastar.github.io/ForgeVersionAPI/forge-versions.json")
+        datas=response.json().get(minecraft_version,[])
+        forge_versions=[]
+        if datas==[]:
+            return datas
+        else:
+            for data in datas:
+                version=data['id']
+                version_type=data['type']
+                forge_versions.append([version,version_type])
+            return forge_versions
+    def download_forge_version(self,version,forge_version,versionname=None,additionnal_files=True,clean_install_files=True):
+        path=self.mcfloder+'//versions'
+        if versionname==None:
+            versionname=version+'-forge_'+forge_version
+        if os.path.isdir(path+'//'+versionname):
+            raise ValueError('版本文件夹已存在')
+        jsonurl=self.version_dict.get(version,[None,False])[1]
+        jsonsha1=self.version_dict.get(version,{None,None,None,False})[3]
+        if not (jsonurl and jsonsha1):
+            raise ValueError('版本无效')
+        os.mkdir(path+'//'+versionname)
+        os.mkdir(path+'//'+versionname+'//'+'Forgeinstaller')
+        version_json_l=[jsonurl,f'{path}//{versionname}//{versionname}.json',jsonsha1]
+        forge_installer_l=[f'https://maven.minecraftforge.net/net/minecraftforge/forge/{version}-{forge_version}/forge-{version}-{forge_version}-installer.jar',f'{path}//{versionname}//Forgeinstaller//forge-{version}-{forge_version}-installer.jar',None]
+        self._download_files([version_json_l,forge_installer_l],self.max_threading)
+        with open(f'{path}//{versionname}//Forgeinstaller//launcher_profiles.json','+a') as lp:
+            lp.write('{\"profiles\": {}}')
+        result=subprocess.run(['java','-jar',f'{path}//{versionname}//Forgeinstaller//forge-{version}-{forge_version}-installer.jar','--installClient',f"{path}//{versionname}//Forgeinstaller"],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,cwd=path+'//'+versionname+'//'+'Forgeinstaller')
+        out=result.stdout
+        if ('Successfully installed client into launcher.\nYou can delete this installer file now if you wish' in out):
+            self.logger.debug(out)
+            self.logger.info('使用forge安装器安装成功')
+        else:
+            err_info='使用forge安装器安装失败'+out
+            self.logger.warning(err_info)
+            raise ValueError(err_info)
+        shutil.copytree(f'{path}//{versionname}//Forgeinstaller//libraries',f'{self.mcfloder}//libraries',dirs_exist_ok=True)
+        shutil.copy(f'{path}//{versionname}//Forgeinstaller//versions//{version}//{version}.jar',f"{path}//{versionname}//{versionname}.jar")
+        with open(f'{path}//{versionname}//{versionname}.json','r')  as f:
+            version_json=json.load(f)
+        with open(f'{path}//{versionname}//Forgeinstaller//versions//{version}-forge-{forge_version}//{version}-forge-{forge_version}.json','r') as aj:
+            addition_json=json.load(aj)
+        version_json['id']=versionname
+        version_json['version']=addition_json['inheritsFrom']
+        version_json['forgeType']=addition_json['type']
+        version_json['mainClass']=addition_json['mainClass']
+        version_json['forgeVersion']=forge_version
+        if version_json.get('arguments',None)==None:
+            version_json['arguments']={}
+            version_json['arguments']['game']=version_json["minecraftArguments"].split(' ')
+            del version_json["minecraftArguments"]
+            version_json['arguments']['jvm']=['-Djava.library.path=${natives_directory}','-Dminecraft.launcher.brand=${launcher_name}','-Dminecraft.launcher.version=${launcher_version}','-cp ${classpath}']
+        version_json['arguments']['game']+=addition_json.get('arguments',{}).get('game',[])
+        version_json['arguments']['jvm']+=addition_json.get('arguments',{}).get('jvm',[])
+        for library in addition_json['libraries']:
+            name=library['name']
+            artifact=library.get('downloads',{}).get('artifact',{})
+            jpath=artifact.get('path','')
+            url=artifact.get('url','')
+            if (not url.endswith('.jar')) and url!='':
+                url+=jpath
+            version_json['libraries'].append({'downloads':{"artifact":{'path':jpath,'sha1':artifact.get('sha1',None),'size':artifact.get('size',None),'url':url}},'name':name})
+        with open(f'{path}//{versionname}//{versionname}.json','w')  as f:
+            f.write(json.dumps(version_json))
+        if clean_install_files:
+            shutil.rmtree(path+'//'+versionname+'//'+'Forgeinstaller')
+        filelist=[]
         if additionnal_files:
             filelist+=self._get_libraries_list(version_json)+self._get_assets_list(version_json)
         self._download_files(filelist,self.max_threading)
