@@ -128,7 +128,9 @@ class Launch():
                  username:str=None,
                  isolation:bool=False,
                  online:bool=False,
-                 online_info:dict={'xuid':'null','clientid':'null'},
+                 xuid:str='null',
+                 clientid:str='null',
+                 user_uuid:str='null',
                  launchername:str="AMinecraftLauncher",
                  launcherversion:str='0.0.0'):
         self.logger=logging.getLogger(__name__)
@@ -150,8 +152,8 @@ class Launch():
             self.user_type='msa'
         else:
             self.user_type='legacy'
-        self.auth_xuid=online_info.get('xuid','null')
-        self.clientid=online_info.get('clientid','null')
+        self.auth_xuid=xuid
+        self.clientid=clientid
         #获取json及版本号
         try:
             with open(f"{self.mcfloder}//versions//{self.flodername}//{self.flodername}.json","r") as f:
@@ -164,10 +166,10 @@ class Launch():
         self.mainClass=self.json['mainClass']#主类名
         self.id=self.json['id']#游戏版本名称
         self.assets=self.json['assets']
-        if not self.online:#如果为离线
+        if not self.online and user_uuid=='null':#如果为离线且无uuid
             self.uuid=self._get_uuid()
-        else:#在线
-            self.uuid=online_info.get('uuid',self._get_uuid())
+        else:#有uuid
+            self.uuid=user_uuid
         self.access_token=self.uuid#token直接用uuid
         self.natives_check=False
     def launch(self):#获取启动参数
