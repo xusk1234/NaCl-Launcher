@@ -84,25 +84,7 @@ class Launch():
         for i in argument:
             self.logger.debug("当前minecraft参数"+str(i))
             if type(i)==dict:
-                if self.online:#是否为在线
-                    pass
-                    """
-                    ostype=i["rules"][0]['os']
-                    if list(ostype.keys())[0]=='name':
-                        if ostype[list(ostype.keys())[0]]=='windows':
-                            if type(i['value'])==list:
-                                for v in i['value']:
-                                    game.append(v)
-                            elif type(i['value'])==str:
-                                game.append(i['value'])
-                    if list(ostype.keys())[0]=='arch':
-                        if ostype[list(ostype.keys())[0]]=='x86':
-                            if type(i['value'])==list:
-                                for v in i['value']:
-                                    game.append(v)
-                            elif type(i['value'])==str:
-                                game.append(i['value'])
-                    """
+                pass
             elif type(i)==str:
                 if '$' in i:
                     if not self.isolation:#是否有开版本隔离
@@ -113,8 +95,10 @@ class Launch():
                                     replace('${assets_index_name}',str(self.assets)).
                                     replace('${auth_uuid}',self.uuid).
                                     replace('${auth_access_token}',self.access_token).
-                                    replace('${user_type}','legacy').
-                                    replace('${version_type}',self.launchername))#用一坨replace替换参数
+                                    replace('${user_type}',self.user_type).
+                                    replace('${version_type}',self.launchername).
+                                    replace('${clientid}',self.clientid).
+                                    replace('${auth_xuid}',self.auth_xuid))#用一坨replace替换参数
                     else:
                         game.append(i.replace('${auth_player_name}',self.username).
                                     replace('${version_name}',self.id).
@@ -123,8 +107,10 @@ class Launch():
                                     replace('${assets_index_name}',str(self.assets)).
                                     replace('${auth_uuid}',self.uuid).
                                     replace('${auth_access_token}',self.access_token).
-                                    replace('${user_type}','legacy').
-                                    replace('${version_type}',self.launchername))#用一坨replace替换参数
+                                    replace('${user_type}',self.user_type).
+                                    replace('${version_type}',self.launchername).
+                                    replace('${clientid}',self.clientid).
+                                    replace('${auth_xuid}',self.auth_xuid))#用一坨replace替换参数
                         #直接append了不然还得想变量名
                 else:
                     game.append(i)
@@ -136,7 +122,15 @@ class Launch():
             digest = hashlib.md5(("OfflinePlayer:" + self.username).encode("utf-8")).digest()
             u = str(uuid.UUID(bytes=digest, version=3))
         return u
-    def __init__(self,mcfloder,flodername,loader=None,username=None,launchername="AMinecraftLauncher",launcherversion='0.0.0',isolation=False,online=False):
+    def __init__(self,mcfloder:str,
+                 flodername:str,
+                 loader:str=None,
+                 username:str=None,
+                 isolation:bool=False,
+                 online:bool=False,
+                 online_info:dict={'xuid':'null','clientid':'null'},
+                 launchername:str="AMinecraftLauncher",
+                 launcherversion:str='0.0.0'):
         self.logger=logging.getLogger(__name__)
         #检查.minecraft文件夹是否有效
         if not os.path.isdir(mcfloder):
@@ -152,6 +146,12 @@ class Launch():
         if self.username==None:
             self.username="Player"
             self.logger.warning("未设置用户名，使用Player")
+        if self.online:
+            self.user_type='msa'
+        else:
+            self.user_type='legacy'
+        self.auth_xuid=online_info.get('xuid','null')
+        self.clientid=online_info.get('clientid','null')
         #获取json及版本号
         try:
             with open(f"{self.mcfloder}//versions//{self.flodername}//{self.flodername}.json","r") as f:
@@ -167,7 +167,7 @@ class Launch():
         if not self.online:#如果为离线
             self.uuid=self._get_uuid()
         else:#在线
-            pass
+            self.uuid=online_info.get('uuid',self._get_uuid())
         self.access_token=self.uuid#token直接用uuid
         self.natives_check=False
     def launch(self):#获取启动参数
