@@ -34,7 +34,7 @@ class Launch():
         jars.append(f"{self.mcfloder}//versions//{self.flodername}//{self.flodername}.jar")
         return jars
     def _get_jvm_arguments(self):#jvm参数
-        cp=';'.join(self.jars)
+        cp=';'.join(list(dict.fromkeys(self.jars)))
         jvm=[]
         if self.loader==None:
             self.logger.info("尝试使用arguments内的jvm参数")
@@ -65,7 +65,10 @@ class Launch():
                             jvm.append(i.replace('${natives_directory}',f"{self.mcfloder}//versions//{self.flodername}//{self.flodername}-natives").
                                                 replace('${launcher_name}',self.launchername).
                                                 replace('${launcher_version}',self.launcherversion).
-                                                replace('${classpath}',cp))#如果为参数就用一坨replace替换为正确信息
+                                                replace('${classpath}',cp).
+                                                replace('${library_directory}',f"{self.mcfloder}//libraries").
+                                                replace('${classpath_separator}',';').
+                                                replace('${version_name}',self.id))#如果为参数就用一坨replace替换为正确信息(后三个为neoforge的)
                         else:
                             jvm.append(i)#否则直接加入列表
             except KeyError:
