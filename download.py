@@ -430,9 +430,9 @@ class Download:
         #修改json
         version_json['id']=versionname
         version_json['version']=addition_json['inheritsFrom']
-        version_json['forgeType']=addition_json['type']
+        version_json['neoforgeType']=addition_json['type']
         version_json['mainClass']=addition_json['mainClass']
-        version_json['forgeVersion']=neoforge_version
+        version_json['neoforgeVersion']=neoforge_version
         if version_json.get('arguments',None)==None:
             version_json['arguments']={}
             version_json['arguments']['game']=version_json["minecraftArguments"].split(' ')
